@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10151d">
+  <title>Motion Scout — Live Object Camera</title>
+  <style>
+    :root { color-scheme: dark; --bg:#10151d; --panel:#171e29; --line:#2a3544; --text:#edf3fa; --muted:#9aa9ba; --accent:#7ce0c3; --warn:#ffcc70; --danger:#ff8c83; }
+    * { box-sizing:border-box }
+    body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 50% -20%,#263546 0,transparent 55%),var(--bg); color:var(--text); font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif }
+    main { width:min(1100px,100%); margin:auto; padding:28px 20px 44px }
+    header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:22px }
+    .brand { display:flex; align-items:center; gap:12px }
+    .logo { display:grid; place-items:center; width:42px; height:42px; border-radius:14px; background:#1e3b3a; color:var(--accent); font-size:22px }
+    h1 { font-size:22px; margin:0; letter-spacing:-.4px }
+    .subtitle { color:var(--muted); font-size:13px }
+    .privacy { color:var(--muted); font-size:12px; border:1px solid var(--line); padding:7px 10px; border-radius:20px }
+    .layout { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(270px,.8fr); gap:18px }
+    .card { background:rgba(23,30,41,.94); border:1px solid var(--line); border-radius:18px; overflow:hidden }
+    .viewer { position:relative; background:#080b10; aspect-ratio:16/10; display:grid; place-items:center }
+    video, canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; transform:scaleX(-1) }
+    video { display:none }
+    canvas { pointer-events:none }
+    .empty { color:var(--muted); text-align:center; padding:24px; max-width:360px }
+    .empty .camera-icon { font-size:42px; margin-bottom:8px }
+    .live-badge { position:absolute; top:14px; left:14px; z-index:2; border-radius:20px; padding:5px 9px; background:#10151dcc; font-size:12px; color:var(--muted); display:none }
+    .live-badge.on { display:block; color:var(--accent) }
+    .controls { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:14px }
+    button { border:0; border-radius:11px; padding:11px 16px; font:600 14px system-ui; cursor:pointer; color:#0d1918; background:var(--accent) }
+    button.secondary { color:var(--text); background:#263242; border:1px solid #354354 }
+    button:disabled { opacity:.5; cursor:wait }
+    .status-line { margin-left:auto; color:var(--muted); font-size:12px }
+    .side { padding:18px }
+    .side h2 { margin:0 0 4px; font-size:16px }
+    .section-note { margin:0 0 15px; color:var(--muted); font-size:12px }
+    .summary { border:1px solid var(--line); background:#111720; padding:13px; border-radius:13px; margin-bottom:17px }
+    .summary-label { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em }
+    .summary-value { font-weight:700; margin-top:3px }
+    .summary-value.caution { color:var(--warn) }
+    .summary-value.clear { color:var(--accent) }
+    .objects { display:grid; gap:9px; max-height:310px; overflow:auto }
+    .object { padding:11px; border:1px solid var(--line); border-radius:12px; display:grid; grid-template-columns:1fr auto; gap:4px 8px }
+    .object-name { font-weight:650; text-transform:capitalize }
+    .object-meta { color:var(--muted); font-size:12px }
+    .tag { align-self:center; font-size:11px; border-radius:20px; padding:4px 8px; background:#23352f; color:var(--accent) }
+    .tag.caution { background:#433725; color:var(--warn) }
+    .tag.fast { background:#442d2d; color:var(--danger) }
+    .empty-list { color:var(--muted); font-size:13px; padding:10px 0 }
+    .notice { margin-top:18px; padding:14px 16px; border:1px solid #57452b; background:#292317; color:#e7d4ae; border-radius:14px; font-size:12px }
+    .notice strong { color:#ffe0a2 }
+    footer { color:var(--muted); font-size:11px; margin:14px 2px 0 }
+    @media(max-width:760px) { main{padding:18px 12px 30px}.layout{grid-template-columns:1fr}.viewer{aspect-ratio:4/3}.privacy{display:none}.side{padding:16px} }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><div class="logo" aria-hidden="true">◉</div><div><h1>Motion Scout</h1><div class="subtitle">Live object recognition &amp; movement cues</div></div></div>
+      <div class="privacy">🔒 Camera stays on this device</div>
+    </header>
+    <div class="layout">
+      <section class="card" aria-label="Camera view">
+        <div class="viewer" id="viewer">
+          <div class="empty" id="empty"><div class="camera-icon">📷</div><strong>Ready when you are</strong><br>Start the camera to identify common objects and see which ones are moving.</div>
+          <video id="video" autoplay muted playsinline></video>
+          <canvas id="overlay"></canvas>
+          <div class="live-badge" id="liveBadge">● LIVE</div>
+        </div>
+        <div class="controls">
+          <button id="startButton">Start camera</button>
+          <button class="secondary" id="stopButton" disabled>Stop</button>
+          <span class="status-line" id="status" role="status">Camera is off</span>
+        </div>
+      </section>
+      <aside class="card side">
+        <h2>What I can see</h2><p class="section-note">Common objects, approximate movement, and confidence.</p>
+        <div class="summary"><div class="summary-label">Safety cue</div><div class="summary-value" id="safety">Waiting for camera</div></div>
+        <div class="objects" id="objects"><div class="empty-list">No objects detected yet.</div></div>
+      </aside>
+    </div>
+    <div class="notice"><strong>Important:</strong> This is an experimental visual aid, not a safety system. It can miss objects or misidentify them, and it cannot reliably tell whether something is dangerous, how close it is, or what it intends to do. “No obvious hazard detected” does not mean an area is safe. Trust your judgment and keep a safe distance.</div>
+    <footer>Object recognition runs in your browser using a general-purpose model. Video is not uploaded or recorded by this app.</footer>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <script>
+    (() => {
+      const video = document.getElementById('video');
+      const canvas = document.getElementById('overlay');
+      const ctx = canvas.getContext('2d');
+      const startButton = document.getElementById('startButton');
+      const stopButton = document.getElementById('stopButton');
+      const status = document.getElementById('status');
+      const objectsEl = document.getElementById('objects');
+      const safetyEl = document.getElementById('safety');
+      const empty = document.getElementById('empty');
+      const liveBadge = document.getElementById('liveBadge');
+      const cautionClasses = new Set(['car','truck','bus','motorcycle','train']);
+      let model = null, stream = null, running = false, inFrame = false, lastFrame = 0;
+      let tracks = [], nextTrackId = 1;
+
+      function setStatus(message) { status.textContent = message; }
+      function resizeCanvas() {
+        const rect = video.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+      }
+      function stopCamera() {
+        running = false;
+        if (stream) stream.getTracks().forEach(track => track.stop());
+        stream = null; video.srcObject = null; video.style.display = 'none';
+        ctx.clearRect(0, 0, canvas.width, canvas.height); canvas.width = canvas.height = 0;
+        empty.style.display = 'block'; liveBadge.classList.remove('on');
+        startButton.disabled = false; stopButton.disabled = true;
+        setStatus('Camera is off'); safetyEl.textContent = 'Waiting for camera';
+        safetyEl.className = 'summary-value'; objectsEl.innerHTML = '<div class="empty-list">No objects detected yet.</div>';
+        tracks = [];
+      }
+      function updateTracks(predictions, now) {
+        const used = new Set();
+        const active = [];
+        for (const prediction of predictions) {
+          const [x,y,w,h] = prediction.bbox;
+          const cx = x + w/2, cy = y + h/2;
+          let best = null, bestDistance = Infinity;
+          for (const track of tracks) {
+            if (used.has(track.id) || track.className !== prediction.class) continue;
+            const distance = Math.hypot(cx-track.cx, cy-track.cy);
+            if (distance < Math.max(75, Math.max(w,h)*0.8) && distance < bestDistance) { best = track; bestDistance = distance; }
+          }
+          if (best) {
+            const dt = Math.max(.05, (now-best.time)/1000);
+            best.speed = Math.hypot(cx-best.cx,cy-best.cy)/dt;
+            best.cx = cx; best.cy = cy; best.time = now; best.box = prediction.bbox; best.score = prediction.score;
+            best.seen += 1; used.add(best.id); active.push(best);
+          } else {
+            const fresh = {id:nextTrackId++,className:prediction.class,cx,cy,time:now,speed:0,box:prediction.bbox,score:prediction.score,seen:1};
+            used.add(fresh.id); active.push(fresh);
+          }
+        }
+        tracks = [...active, ...tracks.filter(t => now-t.time < 900 && !used.has(t.id))];
+        return active.map(track => ({...track, moving:track.seen > 1 && track.speed > 32}));
+      }
+      function draw(detections) {
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        const sx=canvas.width/video.videoWidth, sy=canvas.height/video.videoHeight;
+        for (const item of detections) {
+          const [x,y,w,h]=item.box; const color=cautionClasses.has(item.className)?'#ffcc70':(item.moving?'#7ce0c3':'#72b7ff');
+          ctx.strokeStyle=color; ctx.lineWidth=Math.max(2,canvas.width/400); ctx.strokeRect(x*sx,y*sy,w*sx,h*sy);
+          const label=item.className+(item.moving?' · moving':''); ctx.font='600 14px system-ui';
+          const tw=ctx.measureText(label).width+14; const top=Math.max(0,y*sy-25);
+          ctx.fillStyle=color; ctx.fillRect(x*sx,top,tw,24); ctx.fillStyle='#10151d'; ctx.fillText(label,x*sx+7,top+17);
+        }
+      }
+      function renderList(detections) {
+        if (!detections.length) {
+          objectsEl.innerHTML='<div class="empty-list">No familiar objects detected. Try improving the lighting or moving the camera.</div>';
+          safetyEl.textContent='No obvious hazard detected'; safetyEl.className='summary-value clear'; return;
+        }
+        const cautions=detections.some(o=>cautionClasses.has(o.className));
+        const fast=detections.some(o=>o.moving && o.speed>350);
+        safetyEl.textContent=cautions?'Vehicle visible — use caution':(fast?'Fast movement — inspect carefully':'No obvious hazard detected');
+        safetyEl.className='summary-value '+(cautions||fast?'caution':'clear');
+        objectsEl.innerHTML=detections.map(o=>{
+          const cautious=cautionClasses.has(o.className), fastMove=o.moving && o.speed>350;
+          const cue=cautious?'Use caution':(fastMove?'Fast movement':(o.moving?'Moving':'Still'));
+          const tagClass=cautious?'caution':(fastMove?'fast':'');
+          return `<div class="object"><div class="object-name">${o.className}</div><span class="tag ${tagClass}">${cue}</span><div class="object-meta">${o.moving?`Moving · approx. ${Math.round(o.speed)} px/s`:'Movement not detected'} · ${Math.round(o.score*100)}% match</div></div>`;
+        }).join('');
+      }
+      async function detectLoop() {
+        if (!running || inFrame) return;
+        inFrame=true;
+        try {
+          if (video.readyState>=2 && performance.now()-lastFrame>300) {
+            lastFrame=performance.now();
+            const predictions=await model.detect(video,20,.48);
+            if (running) { const detections=updateTracks(predictions,performance.now()); draw(detections); renderList(detections); }
+          }
+        } catch (error) { if(running) setStatus('Detection paused — try restarting the camera'); }
+        finally { inFrame=false; if(running) requestAnimationFrame(detectLoop); }
+      }
+      startButton.addEventListener('click', async () => {
+        startButton.disabled=true; setStatus('Loading object recognition…');
+        try {
+          if (!window.isSecureContext && location.hostname !== 'localhost') throw new Error('Open this page over HTTPS to use the camera.');
+          if (!model) {
+            if (!window.tf || !window.cocoSsd) throw new Error('Could not load the recognition model. Check your internet connection and reload.');
+            model=await cocoSsd.load({base:'lite_mobilenet_v2'});
+          }
+          stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+          video.srcObject=stream; await video.play(); video.style.display='block'; empty.style.display='none';
+          resizeCanvas(); running=true; lastFrame=0; liveBadge.classList.add('on');
+          stopButton.disabled=false; startButton.disabled=true; setStatus('Looking for objects…'); requestAnimationFrame(detectLoop);
+        } catch(error) {
+          if(stream) stream.getTracks().forEach(t=>t.stop()); stream=null;
+          startButton.disabled=false; setStatus(error.name==='NotAllowedError'?'Camera permission was denied. Allow access in your browser settings.':(error.message||'Unable to start camera.'));
+        }
+      });
+      stopButton.addEventListener('click',stopCamera);
+      window.addEventListener('resize',()=>{if(running) resizeCanvas();});
+      window.addEventListener('pagehide',()=>{if(stream) stream.getTracks().forEach(t=>t.stop());});
+    })();
+  </script>
+</body>
+</html>
